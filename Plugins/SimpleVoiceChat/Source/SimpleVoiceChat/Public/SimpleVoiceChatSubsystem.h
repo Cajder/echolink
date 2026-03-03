@@ -16,9 +16,6 @@ struct FSimpleVoiceInputDevice
 
     UPROPERTY(BlueprintReadOnly, Category = "SimpleVoiceChat")
     FString DisplayName;
-
-    UPROPERTY(BlueprintReadOnly, Category = "SimpleVoiceChat")
-    bool bIsDefault = false;
 };
 
 UCLASS(BlueprintType)
@@ -60,7 +57,8 @@ private:
     bool EnsureVoiceUser();
 
 private:
-    TSharedPtr<IVoiceChatUser> VoiceUser;
+    IVoiceChatUser* VoiceUser = nullptr;
+    FString LocalPlayerName;
     bool bInitialized = false;
     bool bIsTransmitting = false;
 };

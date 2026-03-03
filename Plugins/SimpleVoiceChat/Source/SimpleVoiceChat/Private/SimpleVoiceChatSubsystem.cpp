@@ -1,7 +1,6 @@
 #include "SimpleVoiceChatSubsystem.h"
 
 #include "VoiceChat.h"
-#include "VoiceChatResult.h"
 
 namespace SimpleVoiceChat
 {
@@ -27,12 +26,12 @@ bool USimpleVoiceChatSubsystem::EnsureVoiceUser()
         VoiceChat->Initialize();
     }
 
-    if (!VoiceUser.IsValid())
+    if (!VoiceUser)
     {
         VoiceUser = VoiceChat->CreateUser();
     }
 
-    return VoiceUser.IsValid();
+    return VoiceUser != nullptr;
 }
 
 bool USimpleVoiceChatSubsystem::InitializeVoiceChatForPlayer(const FString& PlayerName)
@@ -47,37 +46,52 @@ bool USimpleVoiceChatSubsystem::InitializeVoiceChatForPlayer(const FString& Play
         return true;
     }
 
-    const FVoiceChatUserCredentials Credentials(
+    LocalPlayerName = PlayerName;
+
+    VoiceUser->Login(
         PlayerName,
         SimpleVoiceChat::DefaultCredentials,
-        SimpleVoiceChat::DefaultCredentials,
-        SimpleVoiceChat::DefaultCredentials,
-        SimpleVoiceChat::DefaultCredentials
+        FOnVoiceChatLoginCompleteDelegate::CreateLambda([this](const FString& InPlayerName, const FVoiceChatResult& Result)
+        {
+            if (Result.IsSuccess())
+            {
+                bInitialized = true;
+                LocalPlayerName = InPlayerName;
+            }
+            else
+            {
+                bInitialized = false;
+            }
+        })
     );
 
-    FVoiceChatResult Result = VoiceUser->Login(PlayerName, Credentials);
-    bInitialized = Result.IsSuccess();
-    return bInitialized;
+    return true;
 }
 
 void USimpleVoiceChatSubsystem::ShutdownVoiceChat()
 {
-    if (VoiceUser.IsValid())
+    if (VoiceUser)
     {
         if (bIsTransmitting)
         {
-            VoiceUser->StopRecording();
+            VoiceUser->SetAudioInputDeviceMuted(true);
             bIsTransmitting = false;
         }
 
         if (bInitialized)
         {
-            VoiceUser->Logout();
-            bInitialized = false;
+            VoiceUser->Logout(FOnVoiceChatLogoutCompleteDelegate::CreateLambda([this](const FString&, const FVoiceChatResult&)
+            {
+                bInitialized = false;
+            }));
         }
 
-        VoiceUser->Release();
-        VoiceUser.Reset();
+        if (IVoiceChat* VoiceChat = IVoiceChat::Get())
+        {
+            VoiceChat->ReleaseUser(VoiceUser);
+        }
+
+        VoiceUser = nullptr;
     }
 
     if (IVoiceChat* VoiceChat = IVoiceChat::Get())
@@ -92,7 +106,7 @@ void USimpleVoiceChatSubsystem::ShutdownVoiceChat()
 TArray<FSimpleVoiceInputDevice> USimpleVoiceChatSubsystem::GetAvailableInputDevices() const
 {
     TArray<FSimpleVoiceInputDevice> Devices;
-    if (!VoiceUser.IsValid())
+    if (!VoiceUser)
     {
         return Devices;
     }
@@ -103,7 +117,6 @@ TArray<FSimpleVoiceInputDevice> USimpleVoiceChatSubsystem::GetAvailableInputDevi
         FSimpleVoiceInputDevice Device;
         Device.DeviceId = DeviceInfo.Id;
         Device.DisplayName = DeviceInfo.DisplayName;
-        Device.bIsDefault = DeviceInfo.bIsDefault;
         Devices.Add(Device);
     }
 
@@ -112,18 +125,18 @@ TArray<FSimpleVoiceInputDevice> USimpleVoiceChatSubsystem::GetAvailableInputDevi
 
 bool USimpleVoiceChatSubsystem::SetInputDevice(const FString& DeviceId)
 {
-    if (!VoiceUser.IsValid())
+    if (!VoiceUser)
     {
         return false;
     }
 
-    const FVoiceChatResult Result = VoiceUser->SetInputDeviceId(DeviceId);
-    return Result.IsSuccess();
+    VoiceUser->SetInputDeviceId(DeviceId);
+    return true;
 }
 
 bool USimpleVoiceChatSubsystem::SetMicrophoneVolume(float Volume01)
 {
-    if (!VoiceUser.IsValid())
+    if (!VoiceUser)
     {
         return false;
     }
@@ -134,51 +147,58 @@ bool USimpleVoiceChatSubsystem::SetMicrophoneVolume(float Volume01)
 
 bool USimpleVoiceChatSubsystem::JoinOrCreateLobbyChannel(const FString& ChannelName)
 {
-    if (!VoiceUser.IsValid() || !bInitialized)
+    if (!VoiceUser)
     {
         return false;
     }
 
-    const FVoiceChatChannel3dProperties No3dProperties;
-    const FVoiceChatResult Result = VoiceUser->JoinChannel(
+    VoiceUser->JoinChannel(
         ChannelName,
+        SimpleVoiceChat::DefaultCredentials,
         EVoiceChatChannelType::NonPositional,
-        No3dProperties,
-        SimpleVoiceChat::DefaultCredentials
+        FOnVoiceChatChannelJoinCompleteDelegate::CreateLambda([](const FString&, const FString&, const FVoiceChatResult&)
+        {
+        }),
+        TOptional<FVoiceChatChannel3dProperties>()
     );
 
-    return Result.IsSuccess();
+    return true;
 }
 
 void USimpleVoiceChatSubsystem::LeaveLobbyChannel(const FString& ChannelName)
 {
-    if (!VoiceUser.IsValid())
+    if (!VoiceUser)
     {
         return;
     }
 
-    VoiceUser->LeaveChannel(ChannelName);
+    VoiceUser->LeaveChannel(
+        ChannelName,
+        FOnVoiceChatChannelLeaveCompleteDelegate::CreateLambda([](const FString&, const FString&, const FVoiceChatResult&)
+        {
+        })
+    );
 }
 
 bool USimpleVoiceChatSubsystem::StartTalking()
 {
-    if (!VoiceUser.IsValid() || !bInitialized)
+    if (!VoiceUser)
     {
         return false;
     }
 
-    const FVoiceChatResult Result = VoiceUser->StartRecording();
-    bIsTransmitting = Result.IsSuccess();
-    return bIsTransmitting;
+    VoiceUser->SetAudioInputDeviceMuted(false);
+    bIsTransmitting = true;
+    return true;
 }
 
 void USimpleVoiceChatSubsystem::StopTalking()
 {
-    if (!VoiceUser.IsValid() || !bIsTransmitting)
+    if (!VoiceUser)
     {
         return;
     }
 
-    VoiceUser->StopRecording();
+    VoiceUser->SetAudioInputDeviceMuted(true);
     bIsTransmitting = false;
 }

@@ -41,6 +41,7 @@ bRequiresPushToTalk=true
 ### 1) Inicjalizacja
 
 - Pobierz `SimpleVoiceChatSubsystem` z `GameInstance`.
+- `InitializeVoiceChatForPlayer` odpala login asynchronicznie (przez delegate), więc pełna gotowość voice następuje chwilę po wywołaniu.
 - Wywołaj `InitializeVoiceChatForPlayer` z unikalną nazwą gracza.
 - Wywołaj `JoinOrCreateLobbyChannel("Lobby")`.
 
